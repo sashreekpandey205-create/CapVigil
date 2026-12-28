@@ -1,5 +1,6 @@
 import type {
   AnalysisJobStatus,
+  BenchmarkSummary,
   ComparisonResponse,
   FilingDocument,
   HealthStatus,
@@ -30,6 +31,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function fetchHealth(): Promise<HealthStatus> {
   return requestJson<HealthStatus>("/api/health");
+}
+
+export async function fetchBenchmark(): Promise<BenchmarkSummary> {
+  return requestJson<BenchmarkSummary>("/api/benchmark");
 }
 
 export async function fetchQuote(

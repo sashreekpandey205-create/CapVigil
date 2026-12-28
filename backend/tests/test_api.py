@@ -153,6 +153,86 @@ def test_cancel_analysis_job_endpoint():
     assert missing_cancel.status_code == 404
 
 
+def test_benchmark_endpoint():
+    resp = client.get("/api/benchmark")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["filings_evaluated"] == 20
+    assert body["ratio_extraction_accuracy"] is not None
+    assert len(body["per_filing"]) == 20
+
+
+def test_cloud_langgraph_falls_back_to_demo_without_api_key(monkeypatch):
+    monkeypatch.setattr(analyzer_bridge.settings, "ai_engine_mode", "cloud_langgraph")
+    monkeypatch.setattr(analyzer_bridge.settings, "groq_api_key", "")
+
+    res = analyzer_bridge.analyze_with_bridge(
+        ticker="AAPL",
+        market="SEC",
+        filing_text="--- PAGE 1 ---\nRevenue was $114.5 billion.",
+        market_metrics={"company_name": "Apple Inc.", "pe_ratio": 35.0},
+    )
+    assert res.engine_mode == "demo"
+    assert res.ticker == "AAPL"
+
+
+def test_cloud_langgraph_runs_with_mocked_groq(monkeypatch):
+    monkeypatch.setattr(analyzer_bridge.settings, "ai_engine_mode", "cloud_langgraph")
+    monkeypatch.setattr(analyzer_bridge.settings, "groq_api_key", "gsk_test_key")
+
+    from app.schemas import Citation, FinancialRatio
+
+    sample_ratio = FinancialRatio(
+        name="Net Profit Margin",
+        value=26.83,
+        display_value="26.83%",
+        unit="%",
+        period="Q3 2026",
+        status="healthy",
+        citation=Citation(page_number=1, quote="Net Profit Margin was 26.83%."),
+    )
+    sample_memo = InvestmentMemo(
+        executive_summary="Cloud LangGraph synthesized memo.",
+        bull_case=["Strong margins"],
+        bear_case=["Valuation multiple"],
+        key_risks=["Macro demand"],
+        verdict="BUY",
+        confidence_score=0.88,
+    )
+
+    fake_groq_mod = types.ModuleType("langchain_groq")
+
+    class FakeChatGroq:
+        def __init__(self, **kwargs):
+            pass
+
+    fake_groq_mod.ChatGroq = FakeChatGroq  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "langchain_groq", fake_groq_mod)
+    monkeypatch.setattr(
+        "ai_engine.agents.extractor.extract_ratios",
+        lambda llm, retriever, ticker, period: [sample_ratio],
+    )
+    monkeypatch.setattr(
+        "ai_engine.agents.anomaly_hunter.hunt_anomalies",
+        lambda llm, retriever, ratios, ticker, period: [],
+    )
+    monkeypatch.setattr(
+        "ai_engine.agents.memo_synthesizer.synthesize_memo",
+        lambda llm, ticker, market, period, metrics, ratios, anomalies: sample_memo,
+    )
+
+    res = analyzer_bridge.analyze_with_bridge(
+        ticker="AAPL",
+        market="SEC",
+        filing_text="--- PAGE 1 ---\nNet Profit Margin was 26.83%.",
+        market_metrics={"company_name": "Apple Inc."},
+    )
+    assert res.engine_mode == "cloud_langgraph"
+    assert len(res.ratios) == 1
+    assert res.verification.verified_claims == 1
+    assert res.investment_memo.verdict == "BUY"
+
+
 def test_bridge_local_langgraph_mode(monkeypatch):
     monkeypatch.setattr(analyzer_bridge.settings, "ai_engine_mode", "local_langgraph")
 

@@ -5,7 +5,18 @@ import type { InvestmentMemo, VerificationReport } from "@/types/financial";
 interface MemoFeedProps {
   memo: InvestmentMemo;
   verification: VerificationReport;
-  engineMode: "demo" | "mock" | "local_langgraph";
+  engineMode: "demo" | "cloud_langgraph" | "mock" | "local_langgraph";
+}
+
+function formatEngineLabel(mode: MemoFeedProps["engineMode"]): string {
+  switch (mode) {
+    case "cloud_langgraph":
+      return "LangGraph · Groq Cloud";
+    case "local_langgraph":
+      return "LangGraph · Ollama Local";
+    default:
+      return "Live Demo Engine";
+  }
 }
 
 function verdictStyle(verdict: InvestmentMemo["verdict"]): {
@@ -122,7 +133,7 @@ export function MemoFeed({ memo, verification, engineMode }: MemoFeedProps) {
             </strong>
           </span>
         </div>
-        <span className="font-mono text-[#474647]/60">{engineMode}</span>
+        <span className="font-mono text-[#474647]/60">{formatEngineLabel(engineMode)}</span>
       </div>
     </div>
   );

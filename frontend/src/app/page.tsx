@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileUp, Loader2, Play, RotateCw, X } from "lucide-react";
 import { AnomaliesTable } from "@/components/AnomaliesTable";
+import { BenchmarkView } from "@/components/BenchmarkView";
 import { FilingRatiosPanel } from "@/components/FilingRatiosPanel";
 import { KpiStrip } from "@/components/KpiStrip";
 import { MarketAndPeersChart } from "@/components/MarketAndPeersChart";
@@ -11,6 +12,7 @@ import { Sidebar, type NavSection } from "@/components/Sidebar";
 import {
   cancelAnalysisJob,
   fetchAnalysisStatus,
+  fetchBenchmark,
   fetchComparison,
   fetchHealth,
   fetchQuote,
@@ -20,6 +22,7 @@ import {
 import type {
   AnalysisJobStatus,
   AnalysisResult,
+  BenchmarkSummary,
   ComparisonResponse,
   FilingDocument,
   HealthStatus,
@@ -52,6 +55,10 @@ export default function DashboardPage() {
   const [job, setJob] = useState<AnalysisJobStatus | null>(null);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [benchmark, setBenchmark] = useState<BenchmarkSummary | null>(null);
+  const [benchmarkLoading, setBenchmarkLoading] = useState<boolean>(false);
+  const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -93,17 +100,40 @@ export default function DashboardPage() {
     };
   }, []);
 
+  function loadBenchmarkIfNeeded() {
+    if (benchmark || benchmarkLoading) return;
+    setBenchmarkLoading(true);
+    setBenchmarkError(null);
+    fetchBenchmark()
+      .then((res) => {
+        setBenchmark(res);
+      })
+      .catch((err) => {
+        setBenchmarkError(
+          err instanceof Error ? err.message : "Could not load benchmark scorecard."
+        );
+      })
+      .finally(() => {
+        setBenchmarkLoading(false);
+      });
+  }
+
   function handleSelectSection(section: NavSection) {
     setActiveSection(section);
+    if (section === "benchmark") {
+      loadBenchmarkIfNeeded();
+      return;
+    }
     if (section === "ratios") {
-      ratiosRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setTimeout(() => ratiosRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } else if (section === "anomalies" || section === "memo") {
-      anomaliesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setTimeout(() => anomaliesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     }
   }
 
   function handleMarketSwitch(nextMarket: MarketType) {
     cancelActiveRequests();
+    if (activeSection === "benchmark") setActiveSection("overview");
     setMarket(nextMarket);
     setTicker(DEFAULTS[nextMarket].ticker);
     setPeersInput(DEFAULTS[nextMarket].peers);
@@ -129,6 +159,7 @@ export default function DashboardPage() {
     }
 
     cancelActiveRequests();
+    if (activeSection === "benchmark") setActiveSection("overview");
     const reqId = requestSeqRef.current;
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -293,11 +324,19 @@ export default function DashboardPage() {
         <header className="h-13 border-b border-[#E5E7EB] px-5 sm:px-7 flex flex-wrap items-center justify-between gap-3 bg-white">
           <div className="flex items-center gap-2 text-xs">
             <span className="text-[#474647]/60">
-              {market === "SEC" ? "SEC Equities" : "NSE Equities"}
+              {activeSection === "benchmark"
+                ? "Evaluation"
+                : market === "SEC"
+                ? "SEC Equities"
+                : "NSE Equities"}
             </span>
             <span className="text-[#474647]/35">/</span>
             <span className="font-medium text-[#474647]">
-              {quote ? quote.ticker : ticker || "Overview"}
+              {activeSection === "benchmark"
+                ? "20-Report Benchmark"
+                : quote
+                ? quote.ticker
+                : ticker || "Overview"}
             </span>
           </div>
 
@@ -359,6 +398,14 @@ export default function DashboardPage() {
 
         {/* Main Workspace Canvas */}
         <main className="flex-1 px-5 sm:px-7 py-5 space-y-5 max-w-[1400px] w-full">
+          {activeSection === "benchmark" ? (
+            <BenchmarkView
+              benchmark={benchmark}
+              loading={benchmarkLoading}
+              error={benchmarkError}
+            />
+          ) : (
+            <>
           {/* Title & Inline Controls Row */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -463,14 +510,23 @@ export default function DashboardPage() {
 
           {/* Empty State before First Run */}
           {!quote && !isRunning && (
-            <div className="rounded-lg border border-dashed border-[#E5E7EB] bg-[#F7F8FA] p-10 text-center space-y-2">
+            <div className="rounded-lg border border-dashed border-[#E5E7EB] bg-[#F7F8FA] p-10 text-center space-y-2.5">
               <p className="text-sm font-medium text-[#474647]">
                 Select a company from the watchlist or click Run Analysis
               </p>
               <p className="text-xs text-[#474647]/65 max-w-lg mx-auto">
-                Fetches live market metrics via yfinance, parses SEC EDGAR or NSE filings with page
+                CapVigil ingests live market metrics, parses SEC EDGAR or NSE filings with page
                 citations, compares peer valuation multiples, and runs the 3-agent due diligence flow.
               </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleSelectSection("benchmark")}
+                  className="text-xs font-medium text-[#2D7DD2] hover:underline"
+                >
+                  View 20-Report AI Accuracy Benchmark (92.5% Ratio Accuracy) →
+                </button>
+              </div>
             </div>
           )}
 
@@ -522,6 +578,8 @@ export default function DashboardPage() {
                 />
               </div>
             </div>
+          )}
+            </>
           )}
         </main>
       </div>

@@ -12,6 +12,8 @@ from .analysis import (
 from .market import (
     AnalysisJobStatus,
     AnalyzeRequest,
+    BenchmarkFilingItem,
+    BenchmarkSummary,
     ComparisonResponse,
     FilingDocument,
     JobStage,
@@ -24,6 +26,8 @@ __all__ = [
     "AnalysisResult",
     "AnalyzeRequest",
     "BalanceSheetAnomaly",
+    "BenchmarkFilingItem",
+    "BenchmarkSummary",
     "Citation",
     "ComparisonResponse",
     "FilingDocument",

@@ -49,7 +49,7 @@ export interface AnalysisResult {
   company_name: string;
   market: MarketType;
   filing_period: string;
-  engine_mode: "demo" | "mock" | "local_langgraph";
+  engine_mode: "demo" | "cloud_langgraph" | "mock" | "local_langgraph";
   generated_at: string;
   ratios: FinancialRatio[];
   anomalies: BalanceSheetAnomaly[];
@@ -126,4 +126,29 @@ export interface HealthStatus {
   status: string;
   app: string;
   ai_engine_mode: string;
+}
+
+export interface BenchmarkFilingItem {
+  filing_id: string;
+  ticker: string;
+  latency_sec: number;
+  ratios_matched: number;
+  ratios_total: number;
+  page_hits: number;
+  cited_items: number;
+  total_items: number;
+  anomalies_hit: number;
+  anomalies_total: number;
+  hallucination_rate: number | null;
+}
+
+export interface BenchmarkSummary {
+  filings_evaluated: number;
+  ratio_extraction_accuracy: number | null;
+  page_citation_accuracy: number | null;
+  citation_coverage_rate: number | null;
+  anomaly_recall: number | null;
+  avg_hallucination_rate_pct: number | null;
+  avg_latency_sec: number;
+  per_filing: BenchmarkFilingItem[];
 }

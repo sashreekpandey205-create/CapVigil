@@ -4,13 +4,14 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  CheckSquare,
   FileText,
   LayoutGrid,
   Search,
 } from "lucide-react";
 import type { HealthStatus, MarketType } from "@/types/financial";
 
-export type NavSection = "overview" | "ratios" | "anomalies" | "memo";
+export type NavSection = "overview" | "ratios" | "anomalies" | "memo" | "benchmark";
 
 interface SidebarProps {
   market: MarketType;
@@ -40,7 +41,14 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof LayoutGrid }[] = 
   { id: "ratios", label: "Peer & Ratios", icon: BarChart3 },
   { id: "anomalies", label: "Anomalies", icon: AlertTriangle },
   { id: "memo", label: "Investment Memo", icon: FileText },
+  { id: "benchmark", label: "Benchmark (20)", icon: CheckSquare },
 ];
+
+function engineBadgeText(mode: string): string {
+  if (mode === "cloud_langgraph") return "Groq LangGraph";
+  if (mode === "local_langgraph") return "Ollama Local";
+  return "Live Demo";
+}
 
 export function Sidebar({
   market,
@@ -62,14 +70,14 @@ export function Sidebar({
         <div className="flex items-center justify-between px-1.5 pt-0.5">
           <div className="flex items-center gap-2">
             <span className="w-6 h-6 rounded bg-[#2D7DD2] text-white text-xs font-bold flex items-center justify-center">
-              F
+              C
             </span>
             <span className="text-sm font-semibold text-[#474647] tracking-tight">
-              FinDiligence
+              CapVigil
             </span>
           </div>
           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-[#E5E7EB] bg-white text-[#474647]/70">
-            v0.1
+            v1.0
           </span>
         </div>
 
@@ -209,7 +217,7 @@ export function Sidebar({
         ) : health ? (
           <span className="font-mono text-[#474647] flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-[#97CC04]" />
-            {health.ai_engine_mode}
+            {engineBadgeText(health.ai_engine_mode)}
           </span>
         ) : (
           <span className="font-mono text-[#474647]/50">...</span>

@@ -7,8 +7,9 @@ Controlled by `AI_ENGINE_MODE` in backend/.env:
 - "local_langgraph": Calls `ai_engine.pipeline.run_due_diligence(...)` (Ollama + LangGraph).
 """
 
+import logging
 import re
-from typing import Optional
+from typing import Any, Optional, TypedDict
 
 from app.config import settings
 from app.schemas.analysis import (
@@ -262,6 +263,102 @@ def _run_demo_pipeline(
     )
 
 
+logger = logging.getLogger(__name__)
+
+
+def _run_cloud_langgraph(
+    ticker: str,
+    market: MarketType,
+    filing_text: str,
+    market_metrics: dict,
+    filing_period: str,
+) -> AnalysisResult:
+    """
+    Run Person A's 3-agent LangGraph + BM25 + Citation Verifier using Groq's free cloud LLM.
+    Uses BM25-only retrieval (dense_index=None) so it fits inside Render's 512MB RAM limit.
+    """
+    from langchain_groq import ChatGroq
+    from langgraph.graph import END, START, StateGraph
+
+    from ai_engine.agents.anomaly_hunter import hunt_anomalies
+    from ai_engine.agents.extractor import extract_ratios
+    from ai_engine.agents.memo_synthesizer import synthesize_memo
+    from ai_engine.rag.chunker import split_into_pages
+    from ai_engine.rag.hybrid_search import HybridRetriever
+    from ai_engine.verifier import verify_citations
+
+    chunks = split_into_pages(filing_text)
+    if not chunks:
+        raise ValueError("Filing text must contain non-empty --- PAGE N --- sections.")
+
+    retriever = HybridRetriever(chunks, dense_index=None)
+    company_name = market_metrics.get("company_name") or ticker
+    llm = ChatGroq(
+        model=settings.groq_model,
+        api_key=settings.groq_api_key,
+        temperature=0,
+    )
+
+    class CloudState(TypedDict, total=False):
+        ratios: list[FinancialRatio]
+        anomalies: list[BalanceSheetAnomaly]
+        memo: InvestmentMemo
+
+    def run_extractor(_: CloudState) -> dict[str, Any]:
+        return {"ratios": extract_ratios(llm, retriever, ticker, filing_period)}
+
+    def run_anomaly_hunter(state: CloudState) -> dict[str, Any]:
+        return {
+            "anomalies": hunt_anomalies(
+                llm,
+                retriever,
+                state.get("ratios", []),
+                ticker,
+                filing_period,
+            )
+        }
+
+    def run_memo(state: CloudState) -> dict[str, Any]:
+        return {
+            "memo": synthesize_memo(
+                llm,
+                ticker,
+                market,
+                filing_period,
+                market_metrics,
+                state.get("ratios", []),
+                state.get("anomalies", []),
+            )
+        }
+
+    graph = StateGraph(CloudState)
+    graph.add_node("extractor", run_extractor)
+    graph.add_node("anomaly_hunter", run_anomaly_hunter)
+    graph.add_node("memo_synthesizer", run_memo)
+    graph.add_edge(START, "extractor")
+    graph.add_edge("extractor", "anomaly_hunter")
+    graph.add_edge("anomaly_hunter", "memo_synthesizer")
+    graph.add_edge("memo_synthesizer", END)
+
+    state = graph.compile().invoke({})
+    ratios = state.get("ratios", [])
+    anomalies = state.get("anomalies", [])
+    memo = state["memo"]
+    verification = verify_citations(chunks, ratios, anomalies)
+
+    return AnalysisResult(
+        ticker=ticker,
+        company_name=company_name,
+        market=market,
+        filing_period=filing_period,
+        engine_mode="cloud_langgraph",
+        ratios=ratios,
+        anomalies=anomalies,
+        investment_memo=memo,
+        verification=verification,
+    )
+
+
 def analyze_with_bridge(
     ticker: str,
     market: MarketType,
@@ -271,7 +368,7 @@ def analyze_with_bridge(
     form_type: Optional[str] = None,
     filing_date: Optional[str] = None,
 ) -> AnalysisResult:
-    """Route analysis either to Person A's local LangGraph pipeline or the Demo Engine."""
+    """Route analysis to local Ollama LangGraph, Groq Cloud LangGraph, or Demo Engine."""
     period_label = filing_period or "Latest Quarter"
 
     if settings.ai_engine_mode == "local_langgraph":
@@ -296,6 +393,18 @@ def analyze_with_bridge(
             **metadata,
         )
         return AnalysisResult.model_validate(result)
+
+    if settings.ai_engine_mode == "cloud_langgraph" and settings.groq_api_key.strip():
+        try:
+            return _run_cloud_langgraph(
+                ticker=ticker,
+                market=market,
+                filing_text=filing_text,
+                market_metrics=market_metrics,
+                filing_period=period_label,
+            )
+        except Exception as exc:
+            logger.warning("cloud_langgraph failed, falling back to demo engine: %s", exc)
 
     return _run_demo_pipeline(
         ticker=ticker,

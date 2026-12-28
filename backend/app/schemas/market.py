@@ -100,3 +100,32 @@ class AnalysisJobStatus(BaseModel):
     message: str
     result: Optional[AnalysisResult] = None
     error: Optional[str] = None
+
+
+class BenchmarkFilingItem(BaseModel):
+    """Per-filing evaluation metrics from the 20-report benchmark run."""
+
+    filing_id: str
+    ticker: str
+    latency_sec: float
+    ratios_matched: int
+    ratios_total: int
+    page_hits: int
+    cited_items: int
+    total_items: int
+    anomalies_hit: int
+    anomalies_total: int
+    hallucination_rate: Optional[float] = None
+
+
+class BenchmarkSummary(BaseModel):
+    """Aggregate accuracy and citation scorecard exposed by GET /api/benchmark."""
+
+    filings_evaluated: int
+    ratio_extraction_accuracy: Optional[float] = None
+    page_citation_accuracy: Optional[float] = None
+    citation_coverage_rate: Optional[float] = None
+    anomaly_recall: Optional[float] = None
+    avg_hallucination_rate_pct: Optional[float] = None
+    avg_latency_sec: float
+    per_filing: list[BenchmarkFilingItem] = Field(default_factory=list)

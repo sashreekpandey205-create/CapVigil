@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: findiligence-api
+    name: capvigil-api
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -10,8 +10,12 @@ services:
       - key: PYTHON_VERSION
         value: 3.10.11
       - key: AI_ENGINE_MODE
-        value: demo
+        value: cloud_langgraph
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GROQ_API_KEY
+        sync: false
       - key: SEC_USER_AGENT
-        value: FinDiligenceProject/1.0 (contact@example.com)
+        value: CapVigilFinancialResearch/1.0 (contact@example.com)
       - key: CORS_ORIGINS
         value: http://localhost:3000

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FinDiligence — Financial Due Diligence & Earnings Analyzer",
+  title: "CapVigil — Multi-Agent Financial Due Diligence",
   description:
-    "SEC EDGAR & NSE market ingestion, peer ratio comparisons, and multi-agent filing analysis.",
+    "Live SEC EDGAR & NSE market ingestion, peer ratio comparisons, 3-agent LangGraph filing analysis, and verified benchmark metrics.",
 };
 
 export default function RootLayout({

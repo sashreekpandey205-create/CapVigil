@@ -8,12 +8,14 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
-    """Application settings for Person B's FastAPI backend."""
+    """Application settings for the CapVigil FastAPI backend."""
 
-    app_name: str = "FinDiligence Multi-Agent API"
+    app_name: str = "CapVigil Multi-Agent API"
     cors_origins: str = "http://localhost:3000"
-    sec_user_agent: str = "FinDiligenceStudentProject/1.0 (student@example.com)"
-    ai_engine_mode: str = "demo"  # "demo" (portfolio/UI mode) or "local_langgraph" (Ollama AI)
+    sec_user_agent: str = "CapVigilFinancialResearch/1.0 (contact@example.com)"
+    ai_engine_mode: str = "demo"  # "demo", "cloud_langgraph" (Groq), or "local_langgraph" (Ollama)
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
