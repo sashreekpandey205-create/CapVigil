@@ -266,6 +266,49 @@ def _run_demo_pipeline(
 logger = logging.getLogger(__name__)
 
 
+class _CloudStructuredRunner:
+    """Try strict tool-calling first; fall back to JSON mode if Groq rejects tool schema."""
+
+    def __init__(self, llm: Any, schema: Any, **kwargs: Any):
+        self._llm = llm
+        self._schema = schema
+        self._kwargs = kwargs
+
+    def invoke(self, prompt: Any, **invoke_kwargs: Any) -> Any:
+        try:
+            res = self._llm.with_structured_output(self._schema, **self._kwargs).invoke(
+                prompt, **invoke_kwargs
+            )
+            if isinstance(res, dict) and res.get("parsed") is not None:
+                return res
+            if not isinstance(res, dict) and res is not None:
+                return res
+        except Exception as exc:
+            logger.info("Groq strict tool-calling failed, retrying in json_mode: %s", exc)
+
+        json_kwargs = {k: v for k, v in self._kwargs.items() if k != "method"}
+        schema_fields = list(getattr(self._schema, "model_fields", {}).keys())
+        json_prompt = (
+            f"{prompt}\n\n"
+            f"IMPORTANT: Respond ONLY with a valid JSON object containing keys {schema_fields}."
+        )
+        return self._llm.with_structured_output(
+            self._schema,
+            method="json_mode",
+            **json_kwargs,
+        ).invoke(json_prompt, **invoke_kwargs)
+
+
+class _CloudSafeLLM:
+    """Wrapper around ChatGroq enabling graceful json_mode fallback for Person A's agents."""
+
+    def __init__(self, llm: Any):
+        self._llm = llm
+
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> _CloudStructuredRunner:
+        return _CloudStructuredRunner(self._llm, schema, **kwargs)
+
+
 def _run_cloud_langgraph(
     ticker: str,
     market: MarketType,
@@ -293,11 +336,12 @@ def _run_cloud_langgraph(
 
     retriever = HybridRetriever(chunks, dense_index=None)
     company_name = market_metrics.get("company_name") or ticker
-    llm = ChatGroq(
+    raw_llm = ChatGroq(
         model=settings.groq_model,
         api_key=settings.groq_api_key,
         temperature=0,
     )
+    llm = _CloudSafeLLM(raw_llm)
 
     class CloudState(TypedDict, total=False):
         ratios: list[FinancialRatio]

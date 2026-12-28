@@ -233,6 +233,32 @@ def test_cloud_langgraph_runs_with_mocked_groq(monkeypatch):
     assert res.investment_memo.verdict == "BUY"
 
 
+def test_cloud_safe_llm_falls_back_to_json_mode():
+    from pydantic import BaseModel
+    from types import SimpleNamespace
+
+    class DummySchema(BaseModel):
+        items: list[str]
+
+    class FakeGroqClient:
+        def with_structured_output(self, schema, method=None, include_raw=False):
+            class Runner:
+                def invoke(self, prompt):
+                    if method != "json_mode":
+                        raise ValueError("tool_use_failed")
+                    return {
+                        "raw": SimpleNamespace(content='{"items": ["ok"]}'),
+                        "parsed": DummySchema(items=["ok"]),
+                        "parsing_error": None,
+                    }
+
+            return Runner()
+
+    wrapped = analyzer_bridge._CloudSafeLLM(FakeGroqClient())
+    out = wrapped.with_structured_output(DummySchema, include_raw=True).invoke("test")
+    assert out["parsed"].items == ["ok"]
+
+
 def test_bridge_local_langgraph_mode(monkeypatch):
     monkeypatch.setattr(analyzer_bridge.settings, "ai_engine_mode", "local_langgraph")
 
