@@ -12,7 +12,7 @@ CapVigil cleanly separates **Data & UI (FastAPI + Next.js)** from **AI & Retriev
 
 | Mode | Retrieval & LLM Stack | Best For |
 | :--- | :--- | :--- |
-| **`cloud_langgraph`** | **BM25 + 3-Agent LangGraph + Groq (`llama-3.3-70b-versatile`) + Citation Verifier** | Live cloud hosting on Render (512 MB RAM, ~2–4s response, free Groq tier) |
+| **`cloud_langgraph`** | **BM25 + 3-Agent LangGraph + Groq (`qwen/qwen3.8-27b`) + Citation Verifier** | Live cloud hosting on Render (512 MB RAM, fast cloud inference, free Groq tier) |
 | **`local_langgraph`** | **Hybrid RAG (BM25 + `BAAI/bge-small-en-v1.5` + FAISS) + Ollama (`qwen2.5:3b`)** | 100% offline/local AI execution & reproducible benchmarking |
 | **`demo`** | **Deterministic synthesis grounded in live `yfinance` metrics & real filing excerpts** | Zero-key fallback when `GROQ_API_KEY` is unset |
 

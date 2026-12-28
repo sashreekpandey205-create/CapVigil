@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     sec_user_agent: str = "CapVigilFinancialResearch/1.0 (contact@example.com)"
     ai_engine_mode: str = "demo"  # "demo", "cloud_langgraph" (Groq), or "local_langgraph" (Ollama)
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "qwen/qwen3.8-27b"
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
