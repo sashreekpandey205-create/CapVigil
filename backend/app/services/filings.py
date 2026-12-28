@@ -1,5 +1,6 @@
 """SEC EDGAR, NSE India, and PDF filing ingestion formatted with page markers."""
 
+from datetime import datetime, timezone
 from io import BytesIO
 import re
 from typing import Optional
@@ -204,18 +205,37 @@ def fetch_sec_latest_filing(
             http.close()
 
 
+def _parse_nse_date(raw_date: object) -> Optional[datetime]:
+    if not raw_date:
+        return None
+    text = str(raw_date).strip()
+    for fmt in ("%d-%b-%Y %H:%M:%S", "%d-%b-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
 def _score_nse_announcement(item: dict) -> int:
-    """Rank NSE corporate announcements so financial statement PDFs beat notices/presentations."""
+    """Rank recent NSE corporate announcements so financial statement PDFs beat cover letters."""
     att = str(item.get("attchmntFile") or "").lower()
     if not att.endswith(".pdf"):
         return -100
 
+    # Reject ancient filings (> 400 days old) so old 2020 cover letters never rank
+    parsed_dt = _parse_nse_date(item.get("an_dt"))
+    if parsed_dt is not None:
+        age_days = (datetime.now(timezone.utc) - parsed_dt).days
+        if age_days > 400:
+            return -100
+
     desc = str(item.get("desc") or "").lower()
     text = str(item.get("attchmntText") or "").lower()
-    combined = f"{desc} {text}"
+    combined = f"{desc} {text} {att}"
 
-    # Exclude non-statement disclosures unless nothing else exists
     for negative in (
+        "udin",
         "intimation",
         "analyst",
         "investor meet",
@@ -224,19 +244,22 @@ def _score_nse_announcement(item: dict) -> int:
         "conference call",
         "audio",
         "press release",
-        "notice",
+        "investment committee",
+        "record date",
+        "postal ballot",
     ):
         if negative in combined:
             return -10
 
     score = 0
     for kw, pts in (
+        ("financial results for the", 6),
         ("financial result", 5),
         ("unaudited", 4),
         ("audited", 4),
         ("consolidated", 3),
         ("standalone", 3),
-        ("statement", 2),
+        ("outcome of board meeting", 2),
         ("quarter", 2),
         ("result", 1),
     ):
@@ -245,11 +268,19 @@ def _score_nse_announcement(item: dict) -> int:
     return score
 
 
+def _has_financial_numbers(text: str) -> bool:
+    """Verify extracted PDF text actually contains financial statement figures, not just a cover note."""
+    lowered = text.lower()
+    keywords = ("revenue", "income", "profit", "assets", "equity", "liabilities", "total")
+    hits = sum(1 for kw in keywords if kw in lowered)
+    return hits >= 3 and len(text) >= 1500
+
+
 def fetch_nse_filing(ticker: str, max_pages: int = 60) -> FilingDocument:
     """
-    Attempt to fetch the latest NSE corporate financial result PDF.
-    Ranks candidate PDFs to prefer actual financial results over meeting notices/presentations.
-    Falls back cleanly to structured yfinance quarterly statement tables if unavailable.
+    Fetch the latest NSE corporate financial results PDF (recent <= 400 days with real tables).
+    Always falls back cleanly to structured yfinance quarterly statement tables when NSE
+    returns only a short cover letter or blocks cloud requests.
     """
     symbol_yf = normalize_ticker(ticker, market="NSE")
     nse_symbol = symbol_yf.replace(".NS", "").replace(".BO", "")
@@ -273,9 +304,10 @@ def fetch_nse_filing(ticker: str, max_pages: int = 60) -> FilingDocument:
             resp = http.get(ann_url)
             if resp.status_code == 200:
                 items = resp.json()
+                recent_items = items[:120] if isinstance(items, list) else []
                 candidates = [
                     (item, _score_nse_announcement(item))
-                    for item in (items if isinstance(items, list) else [])
+                    for item in recent_items
                     if isinstance(item, dict)
                 ]
                 candidates = [pair for pair in candidates if pair[1] > 0]
@@ -288,16 +320,17 @@ def fetch_nse_filing(ticker: str, max_pages: int = 60) -> FilingDocument:
                         paged_text, total_pages = extract_text_from_pdf_bytes(
                             pdf_resp.content, max_pages=max_pages
                         )
-                        return FilingDocument(
-                            ticker=symbol_yf,
-                            company_name=item.get("sm_name") or nse_symbol,
-                            market="NSE",
-                            form_type="NSE-Financial-Results-PDF",
-                            filing_date=str(item.get("an_dt") or "Recent"),
-                            source_url=att,
-                            total_pages=total_pages,
-                            text_with_pages=paged_text,
-                        )
+                        if total_pages >= 4 and _has_financial_numbers(paged_text):
+                            return FilingDocument(
+                                ticker=symbol_yf,
+                                company_name=item.get("sm_name") or nse_symbol,
+                                market="NSE",
+                                form_type="NSE-Financial-Results-PDF",
+                                filing_date=str(item.get("an_dt") or "Recent"),
+                                source_url=att,
+                                total_pages=total_pages,
+                                text_with_pages=paged_text,
+                            )
     except Exception:
         # Gracefully fall back to yfinance financial tables below
         pass
@@ -308,7 +341,7 @@ def fetch_nse_filing(ticker: str, max_pages: int = 60) -> FilingDocument:
         ticker=symbol_yf,
         company_name=nse_symbol,
         market="NSE",
-        form_type="NSE-Statements-Fallback",
+        form_type="NSE-Quarterly-Statements",
         filing_date="Latest-Quarterly",
         source_url=f"https://finance.yahoo.com/quote/{symbol_yf}/financials",
         total_pages=max(1, page_count),

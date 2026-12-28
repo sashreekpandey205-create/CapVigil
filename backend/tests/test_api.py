@@ -257,6 +257,7 @@ def test_cloud_safe_llm_falls_back_to_json_mode():
     wrapped = analyzer_bridge._CloudSafeLLM(FakeGroqClient())
     out = wrapped.with_structured_output(DummySchema, include_raw=True).invoke("test")
     assert out["parsed"].items == ["ok"]
+    assert "<think>" not in analyzer_bridge._strip_reasoning_tags("<think>reasoning</think>{\"a\":1}")
 
 
 def test_bridge_local_langgraph_mode(monkeypatch):

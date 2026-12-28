@@ -139,6 +139,13 @@ def test_score_nse_announcement_prefers_financial_results():
     assert filings._score_nse_announcement(intimation) < 0
     assert filings._score_nse_announcement(results_pdf) > 0
 
+    ancient_2020 = {
+        "an_dt": "22-May-2020 21:24:00",
+        "attchmntFile": "https://example.com/TCS_22052020212402_SEIntimationUDIN.pdf",
+        "desc": "Outcome of Board Meeting - Financial Results",
+    }
+    assert filings._score_nse_announcement(ancient_2020) < 0
+
 
 def test_clean_pdf_page_text_strips_control_chars_and_spaces():
     raw = "Revenue\x00   was   INR\t\t4,210 Cr\n\n\n\nNet Profit 512 Cr"
@@ -194,3 +201,44 @@ def test_fetch_market_quote_cloud_fallback_when_info_blocked(monkeypatch):
     assert quote.debt_to_equity == 0.8
     assert quote.roe == 1.0
     assert quote.profit_margin == 0.25
+
+
+def test_infy_nse_usd_statement_currency_conversion(monkeypatch):
+    class UsdReportingInfyTicker:
+        def __init__(self, symbol: str):
+            self.symbol = symbol
+            self.info = {}
+            self.fast_info = {
+                "lastPrice": 1600.0,
+                "previousClose": 1590.0,
+                "marketCap": 4_400_000_000_000.0,  # ~4.4T INR
+                "currency": "INR",
+            }
+            # Quarterly Net Income reported in USD (~$817M/qtr => ~$3.27B TTM)
+            self.quarterly_income_stmt = pd.DataFrame(
+                {
+                    "2026-09-30": [5_000_000_000.0, 817_000_000.0],
+                    "2026-06-30": [4_900_000_000.0, 800_000_000.0],
+                    "2026-03-31": [4_800_000_000.0, 820_000_000.0],
+                    "2025-12-31": [4_700_000_000.0, 830_000_000.0],
+                },
+                index=["Total Revenue", "Net Income"],
+            )
+            self.quarterly_balance_sheet = pd.DataFrame(
+                {"2026-09-30": [1_000_000_000.0, 11_000_000_000.0]},
+                index=["Total Debt", "Stockholders Equity"],
+            )
+
+        def history(self, period: str = "3mo"):
+            dates = pd.to_datetime(["2026-12-19", "2026-12-20"])
+            return pd.DataFrame({"Close": [1590.0, 1600.0], "Volume": [100, 200]}, index=dates)
+
+    monkeypatch.setattr(market_data.yf, "Ticker", UsdReportingInfyTicker)
+    monkeypatch.setattr(market_data, "_get_usd_inr_rate", lambda: 90.0)
+
+    quote = market_data.fetch_market_quote("INFY", market="NSE")
+    # 4.4T INR / (3.267B USD * 90) ~= 14.96x (NOT ~1347x!)
+    assert quote.pe_ratio is not None
+    assert 10.0 < quote.pe_ratio < 25.0
+    assert quote.price_to_book is not None
+    assert 2.0 < quote.price_to_book < 10.0

@@ -9,6 +9,8 @@ Controlled by `AI_ENGINE_MODE` in backend/.env:
 
 import logging
 import re
+import time
+from types import SimpleNamespace
 from typing import Any, Optional, TypedDict
 
 from app.config import settings
@@ -266,37 +268,85 @@ def _run_demo_pipeline(
 logger = logging.getLogger(__name__)
 
 
+def _strip_reasoning_tags(text: str) -> str:
+    """Remove <think>...</think> blocks emitted by Qwen reasoning models."""
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
+
 class _CloudStructuredRunner:
-    """Try strict tool-calling first; fall back to JSON mode if Groq rejects tool schema."""
+    """Run Groq in json_mode first (with <think> cleanup and 429 retry), falling back to tool calling."""
 
     def __init__(self, llm: Any, schema: Any, **kwargs: Any):
         self._llm = llm
         self._schema = schema
         self._kwargs = kwargs
 
+    def _invoke_with_retry(self, runnable: Any, prompt: Any, **invoke_kwargs: Any) -> Any:
+        for attempt in range(2):
+            try:
+                return runnable.invoke(prompt, **invoke_kwargs)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if attempt == 0 and ("429" in msg or "rate" in msg or "limit" in msg):
+                    time.sleep(2.0)
+                    continue
+                raise
+
     def invoke(self, prompt: Any, **invoke_kwargs: Any) -> Any:
-        try:
-            res = self._llm.with_structured_output(self._schema, **self._kwargs).invoke(
-                prompt, **invoke_kwargs
+        schema_name = getattr(self._schema, "__name__", "")
+        schema_fields = list(getattr(self._schema, "model_fields", {}).keys())
+        extra_rules = (
+            "IMPORTANT: Respond ONLY with a valid JSON object (no markdown, no explanation) "
+            f"containing keys {schema_fields}. "
+        )
+        if schema_name == "RatioExtraction":
+            extra_rules += (
+                'Each ratio status MUST be "healthy", "watch", or "risk", '
+                "and value must be a numeric float."
             )
-            if isinstance(res, dict) and res.get("parsed") is not None:
-                return res
-            if not isinstance(res, dict) and res is not None:
-                return res
-        except Exception as exc:
-            logger.info("Groq strict tool-calling failed, retrying in json_mode: %s", exc)
+        elif schema_name == "AnomalyExtraction":
+            extra_rules += 'Each anomaly severity MUST be "low", "medium", or "high".'
+        elif schema_name == "InvestmentMemo":
+            extra_rules += (
+                'verdict MUST be one of "BUY", "HOLD", "WATCH", "AVOID", '
+                "and confidence_score a float between 0.0 and 1.0."
+            )
 
         json_kwargs = {k: v for k, v in self._kwargs.items() if k != "method"}
-        schema_fields = list(getattr(self._schema, "model_fields", {}).keys())
-        json_prompt = (
-            f"{prompt}\n\n"
-            f"IMPORTANT: Respond ONLY with a valid JSON object containing keys {schema_fields}."
+        json_prompt = f"{prompt}\n\n{extra_rules}"
+
+        try:
+            res = self._invoke_with_retry(
+                self._llm.with_structured_output(
+                    self._schema,
+                    method="json_mode",
+                    **json_kwargs,
+                ),
+                json_prompt,
+                **invoke_kwargs,
+            )
+            if isinstance(res, dict):
+                raw_msg = res.get("raw")
+                raw_content = getattr(raw_msg, "content", None)
+                if isinstance(raw_content, str) and "<think>" in raw_content:
+                    cleaned = _strip_reasoning_tags(raw_content)
+                    res = dict(res)
+                    res["raw"] = SimpleNamespace(content=cleaned)
+                if res.get("parsed") is not None or (
+                    isinstance(getattr(res.get("raw"), "content", None), str)
+                    and "{" in getattr(res.get("raw"), "content", "")
+                ):
+                    return res
+            elif res is not None:
+                return res
+        except Exception as exc:
+            logger.info("Groq json_mode failed, trying default structured output: %s", exc)
+
+        return self._invoke_with_retry(
+            self._llm.with_structured_output(self._schema, **self._kwargs),
+            prompt,
+            **invoke_kwargs,
         )
-        return self._llm.with_structured_output(
-            self._schema,
-            method="json_mode",
-            **json_kwargs,
-        ).invoke(json_prompt, **invoke_kwargs)
 
 
 class _CloudSafeLLM:

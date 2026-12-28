@@ -34,6 +34,19 @@ _KNOWN_COMPANIES: dict[str, str] = {
     "ICICIBANK.NS": "ICICI Bank Limited",
 }
 
+_USD_REPORTING_NSE: set[str] = {"INFY.NS", "INFY.BO"}
+
+
+def _get_usd_inr_rate() -> float:
+    """Fetch live USD/INR FX rate via fast_info so USD-reporting NSE stocks compute true P/E."""
+    try:
+        rate = _safe_float(yf.Ticker("USDINR=X").fast_info.get("lastPrice"))
+        if rate is not None and 50.0 < rate < 150.0:
+            return rate
+    except Exception:
+        pass
+    return 86.0
+
 
 def _safe_float(value: object) -> Optional[float]:
     if value is None:
@@ -88,6 +101,10 @@ def _first_row_series(df: object, candidates: tuple[str, ...]):
 def _compute_statement_ratios(
     yf_ticker: yf.Ticker,
     market_cap: Optional[float],
+    *,
+    symbol: str = "",
+    quote_currency: str = "USD",
+    financial_currency: Optional[str] = None,
 ) -> dict[str, Optional[float]]:
     """Derive core valuation and profitability ratios from quarterly financial tables."""
     derived: dict[str, Optional[float]] = {
@@ -145,11 +162,22 @@ def _compute_statement_ratios(
     if ttm_ni is not None and latest_eq not in (None, 0):
         derived["roe"] = round(ttm_ni / latest_eq, 4)
 
+    # Convert USD-denominated statement figures (e.g. INFY.NS) to INR before dividing INR market cap
+    scale_fx = 1.0
+    if quote_currency == "INR" and market_cap is not None and ttm_ni is not None and ttm_ni > 0:
+        raw_pe = market_cap / ttm_ni
+        if (
+            financial_currency == "USD"
+            or symbol.upper() in _USD_REPORTING_NSE
+            or (financial_currency is None and raw_pe > 250.0)
+        ):
+            scale_fx = _get_usd_inr_rate()
+
     if market_cap is not None and ttm_ni is not None and ttm_ni > 0:
-        derived["pe_ratio"] = round(market_cap / ttm_ni, 2)
+        derived["pe_ratio"] = round(market_cap / (ttm_ni * scale_fx), 2)
 
     if market_cap is not None and latest_eq is not None and latest_eq > 0:
-        derived["price_to_book"] = round(market_cap / latest_eq, 2)
+        derived["price_to_book"] = round(market_cap / (latest_eq * scale_fx), 2)
 
     return derived
 
@@ -232,9 +260,18 @@ def fetch_market_quote(
     profit_margin = _safe_float(info.get("profitMargins"))
     revenue_growth = _safe_float(info.get("revenueGrowth"))
 
+    default_currency = "INR" if symbol.endswith((".NS", ".BO")) else "USD"
+    quote_currency = str(info.get("currency") or fast.get("currency") or default_currency)
+
     # If Yahoo blocked .info on a cloud IP, derive missing ratios from quarterly statements
     if any(v is None for v in (pe_ratio, roe, profit_margin, debt_to_equity, price_to_book)):
-        derived = _compute_statement_ratios(yf_ticker, market_cap)
+        derived = _compute_statement_ratios(
+            yf_ticker,
+            market_cap,
+            symbol=symbol,
+            quote_currency=quote_currency,
+            financial_currency=info.get("financialCurrency"),
+        )
         pe_ratio = pe_ratio if pe_ratio is not None else derived["pe_ratio"]
         price_to_book = price_to_book if price_to_book is not None else derived["price_to_book"]
         debt_to_equity = debt_to_equity if debt_to_equity is not None else derived["debt_to_equity"]
@@ -245,7 +282,6 @@ def fetch_market_quote(
     fifty_two_high = _safe_float(info.get("fiftyTwoWeekHigh") or fast.get("yearHigh"))
     fifty_two_low = _safe_float(info.get("fiftyTwoWeekLow") or fast.get("yearLow"))
 
-    default_currency = "INR" if symbol.endswith((".NS", ".BO")) else "USD"
     company_name = (
         info.get("longName")
         or info.get("shortName")
@@ -257,7 +293,7 @@ def fetch_market_quote(
         ticker=symbol,
         company_name=company_name,
         market=market,
-        currency=str(info.get("currency") or fast.get("currency") or default_currency),
+        currency=quote_currency,
         current_price=round(current_price, 2) if current_price is not None else None,
         previous_close=round(previous_close, 2) if previous_close is not None else None,
         change_percent=_compute_change_percent(current_price, previous_close),
